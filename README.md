@@ -1,5 +1,8 @@
 ## RushTale - The Best Node.js & Browser Game Made with AI
 
+<div align="center">
+ <img src="RushTale-Logo-256.png" alt="logo">
+</div>
 RushTale is a game played with [Node.js](https://nodejs.org), and it can also be played on [any browser](https://github.io). It is a retro game where you run from obstacles and dodge spikes. Made with Claude and Gemini, it is a really fun game!
 
 <details>
