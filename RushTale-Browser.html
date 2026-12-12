@@ -235,10 +235,12 @@ const SAVE_KEY = 'rushtale.level.v2';
 let camX = 0, camY = 0;                    // camera: top-left corner of the screen, in world pixels
 
 // Tile codes. 1-4 are solid; everything else you walk through.
-const EMPTY = 0, GRASS = 1, DIRT = 2, ROCK = 3, CAVE = 4, SPIKE = 5, WATER = 6, FINISH = 7, CHECK = 8, BRWLER = 9, ARCHER = 10, SAND = 11, WOOD = 12, LEAF = 13;
-const LETTERS = '.#drc^~FCBAswl';             // how each code is written in a saved level file
+const EMPTY = 0, GRASS = 1, DIRT = 2, ROCK = 3, CAVE = 4, SPIKE = 5, WATER = 6, FINISH = 7, CHECK = 8, BRWLER = 9, ARCHER = 10, SAND = 11, WOOD = 12, LEAF = 13, LADDER = 14;
+const LADDER_SPEED = 130;           // default climb speed (px per second)
+const LADDER_MIN = 40, LADDER_MAX = 400;
+const LETTERS = '.#drc^~FCBAswlH';             // how each code is written in a saved level file
 const PALETTE = [                          // [tool id, name, tile code]
-  ['grass', 'Grass', GRASS], ['dirt', 'Dirt', DIRT], ['sand', 'Sand', SAND], ['rock', 'Rock', ROCK], ['cave', 'Cave rock', CAVE], ['wood', 'Wood', WOOD], ['leaf', 'Leaf', LEAF],
+  ['grass', 'Grass', GRASS], ['dirt', 'Dirt', DIRT], ['sand', 'Sand', SAND], ['rock', 'Rock', ROCK], ['cave', 'Cave rock', CAVE], ['wood', 'Wood', WOOD], ['leaf', 'Leaf', LEAF], ['ladder', 'Ladder', LADDER],
   ['spike', 'Spike', SPIKE], ['water', 'Water', WATER], ['finish', 'Finish flag', FINISH],
   ['checkpoint', 'Checkpoint flag', CHECK], ['brwler', 'Brwler (enemy)', BRWLER], ['archer', 'Archer (enemy)', ARCHER],
   ['text', 'Text block', -2], ['erase', 'Erase', 0], ['spawn', 'Spawn point', -1]
@@ -315,7 +317,7 @@ function levelFromJSON(text) {
   const sp = d.spawn || {};
   const ok = Number.isInteger(sp.c) && Number.isInteger(sp.r) && sp.c >= 0 && sp.c < cols && sp.r >= 0 && sp.r < rows;
   const texts = Array.isArray(d.texts) ? d.texts.map(t => cleanText(t, cols, rows)).filter(Boolean).slice(0,300) : [];
-  const tileProps = {}; if (d.tileProps && typeof d.tileProps === 'object') for (const [key,v] of Object.entries(d.tileProps)) { const i=Number(key); if (Number.isInteger(i) && i>=0 && i<cols*rows && v && typeof v==='object') tileProps[i]={opacity:Number.isFinite(v.opacity)?Math.max(0,Math.min(1,v.opacity)):1,solid:typeof v.solid==='boolean'?v.solid:null,damage:Number.isFinite(v.damage)?Math.max(0,Math.min(9999,v.damage)):undefined}; }
+  const tileProps = {}; if (d.tileProps && typeof d.tileProps === 'object') for (const [key,v] of Object.entries(d.tileProps)) { const i=Number(key); if (Number.isInteger(i) && i>=0 && i<cols*rows && v && typeof v==='object') tileProps[i]={opacity:Number.isFinite(v.opacity)?Math.max(0,Math.min(1,v.opacity)):1,solid:typeof v.solid==='boolean'?v.solid:null,damage:Number.isFinite(v.damage)?Math.max(0,Math.min(9999,v.damage)):undefined,speed:Number.isFinite(v.speed)?Math.max(LADDER_MIN,Math.min(LADDER_MAX,v.speed)):undefined}; }
   const lv = { cols, rows, tiles, spawn: ok ? { c: sp.c, r: sp.r } : { c: 2, r: Math.max(0, rows - 3) }, texts, tileProps, drownable: d.drownable === true, killsRequired: Number.isFinite(d.killsRequired) ? Math.max(0, Math.min(999, Math.floor(d.killsRequired))) : 0 };
   buildTextSolid(lv); return lv;
 }
@@ -396,7 +398,7 @@ let sizePanel = false;      // is the level-size panel open?
 let settingsPanel = false;  // editor settings panel
 let propertiesPanel = false, propertySelecting = false, activePropertySlider = null, propertySwitchHandled = false;
 let propertySelection = new Set();
-const PROPERTIES_PANEL = {x:W-260,y:72,w:250,h:352};
+const PROPERTIES_PANEL = {x:W-260,y:60,w:250,h:428};
 let paletteOpen = false;    // compact block picker dropdown
 const PICKER = { x: 8, y: BAR + 4, cols: 4, cellW: 86, cellH: 76, pad: 8 };
 const pickerW = PICKER.cols * PICKER.cellW + PICKER.pad * 2;
@@ -559,7 +561,12 @@ function resizeLevel(side, n) {
   const texts=[];
   for(const t of (level.texts||[])){let c=t.c+addL,r=t.r+addT,w=t.w,h=t.h;if(c<0){w+=c;c=0;}if(r<0){h+=r;r=0;}w=Math.min(w,cols-c);h=Math.min(h,rows-r);if(w>0&&h>0){Object.assign(t,{c,r,w,h});texts.push(t);}}
   if(selText&&!texts.includes(selText)){selText=null;typing=false;}
-  editorLevel = { cols, rows, tiles, spawn, texts, drownable: !!level.drownable, killsRequired: Math.max(0, Math.floor(level.killsRequired || 0)) }; buildTextSolid(editorLevel);
+  const tileProps = {};
+  for (const [key, v] of Object.entries(level.tileProps || {})) {
+    const i = Number(key), c = i % level.cols + addL, r = Math.floor(i / level.cols) + addT;
+    if (c >= 0 && c < cols && r >= 0 && r < rows) tileProps[r * cols + c] = v;
+  }
+  editorLevel = { cols, rows, tiles, spawn, texts, tileProps, drownable: !!level.drownable, killsRequired: Math.max(0, Math.floor(level.killsRequired || 0)) }; buildTextSolid(editorLevel);
   level = editorLevel;
   camX = clampCamX(camX + addL * T);
   camY = clampCamY(camY + addT * T, true);
@@ -615,13 +622,18 @@ function togglePropertyCell(p, drag) {
   buttons=editorButtons();
 }
 function selectedPropertyIndices(){return [...propertySelection].filter(i=>i>=0&&i<level.tiles.length);}
-function selectedBlockIndices(){return selectedPropertyIndices().filter(i=>{const k=level.tiles[i];return [GRASS,DIRT,ROCK,CAVE,SAND,WOOD,LEAF,SPIKE].includes(k);});}
+function selectedBlockIndices(){return selectedPropertyIndices().filter(i=>{const k=level.tiles[i];return [GRASS,DIRT,ROCK,CAVE,SAND,WOOD,LEAF,SPIKE,LADDER].includes(k);});}
 function selectedEnemyIndices(){return selectedPropertyIndices().filter(i=>[BRWLER,ARCHER].includes(level.tiles[i]));}
 function setSelectedOpacity(value){level.tileProps ||= {};const ids=selectedBlockIndices();if(!ids.length){notify('Select one or more blocks first.');return;}for(const i of ids){const p=level.tileProps[i]||(level.tileProps[i]={});p.opacity=Math.max(0,Math.min(1,value));}saveLevel();}
 function setSelectedDamage(value){level.tileProps ||= {};const ids=selectedEnemyIndices();if(!ids.length){notify('Select a Brwler or Archer first.');return;}for(const i of ids){const p=level.tileProps[i]||(level.tileProps[i]={});p.damage=Math.max(0,Math.min(9999,Math.round(value)));}saveLevel();}
 function setSelectedCollision(value){level.tileProps ||= {};const ids=selectedBlockIndices();if(!ids.length){notify('Select one or more blocks first.');return;}for(const i of ids){const p=level.tileProps[i]||(level.tileProps[i]={});p.solid=value;}saveLevel();buttons=editorButtons();}
-function propertySliderValue(b,p){const t=Math.max(0,Math.min(1,(p.x-b.x)/b.w));return b.slider==='opacity'?t:Math.round(t*9999);}
-function updatePropertySlider(p){if(!activePropertySlider)return;const b=activePropertySlider,v=propertySliderValue(b,p);if(b.slider==='opacity')setSelectedOpacity(v);else setSelectedDamage(v);}
+// A stack is an unbroken vertical run of ladder tiles; it shares one climb speed.
+function ladderStack(i){const n=level.cols,out=[i];for(let j=i-n;j>=0&&level.tiles[j]===LADDER;j-=n)out.push(j);for(let j=i+n;j<level.tiles.length&&level.tiles[j]===LADDER;j+=n)out.push(j);return out;}
+function ladderSpeed(i){for(const j of [i,...ladderStack(i)]){const v=level.tileProps?.[j]?.speed;if(Number.isFinite(v))return v;}return LADDER_SPEED;}
+function selectedLadderIndices(){return selectedPropertyIndices().filter(i=>level.tiles[i]===LADDER);}
+function setSelectedSpeed(value){level.tileProps ||= {};const ids=selectedLadderIndices();if(!ids.length){notify('Select a ladder first.');return;}for(const i of ids)for(const j of ladderStack(i)){const p=level.tileProps[j]||(level.tileProps[j]={});p.speed=value;}saveLevel();}
+function propertySliderValue(b,p){const t=Math.max(0,Math.min(1,(p.x-b.x)/b.w));return b.slider==='opacity'?t:b.slider==='speed'?Math.round((LADDER_MIN+t*(LADDER_MAX-LADDER_MIN))/10)*10:Math.round(t*9999);}
+function updatePropertySlider(p){if(!activePropertySlider)return;const b=activePropertySlider,v=propertySliderValue(b,p);if(b.slider==='opacity')setSelectedOpacity(v);else if(b.slider==='speed')setSelectedSpeed(v);else setSelectedDamage(v);}
 function selectedPropertySummary(){const ids=selectedPropertyIndices();const blocks=selectedBlockIndices(),foes=selectedEnemyIndices();let opacity='—',collision='—',damage='—';if(blocks.length){const vals=blocks.map(i=>level.tileProps?.[i]?.opacity??1);opacity=vals.every(v=>v===vals[0])?Math.round(vals[0]*100)+'%':'Mixed';const cs=blocks.map(i=>level.tileProps?.[i]?.solid??true);collision=cs.every(v=>v===cs[0])?(cs[0]?'ON':'OFF'):'Mixed';}if(foes.length){const vals=foes.map(i=>level.tileProps?.[i]?.damage??(level.tiles[i]===ARCHER?ARROW_DAMAGE:100));damage=vals.every(v=>v===vals[0])?String(vals[0]):'Mixed';}return {ids,blocks,foes,opacity,collision,damage};}
 
 function editorButtons() {
@@ -661,6 +673,7 @@ function editorButtons() {
     const P=PROPERTIES_PANEL,S=selectedPropertySummary();
     list.push({x:P.x+22,y:P.y+120,w:P.w-44,h:12,slider:'opacity',action:()=>{}});
     list.push({x:P.x+22,y:P.y+252,w:P.w-44,h:12,slider:'damage',action:()=>{}});
+    list.push({x:P.x+22,y:P.y+334,w:P.w-44,h:12,slider:'speed',action:()=>{}});
     list.push({x:P.x+P.w-66,y:P.y+166,w:46,h:24,label:'',size:10,switch:true,active:S.collision==='ON',action:()=>setSelectedCollision(S.collision!=='ON')});
     list.push({x:P.x+P.w/2-42,y:P.y+P.h-40,w:84,h:26,label:'Done',size:11,primary:true,action:()=>{propertiesPanel=false;propertySelection.clear();buttons=editorButtons();saveLevel();}});
   }
@@ -810,6 +823,7 @@ function spawnPlayer() {
   player.y = (sp.r + 1) * T - player.h;
   player.vx = 0;
   player.vy = 0;
+  player.climbing = false;
   player.air = 10;
   player.drownDamageTimer = 0;
   let guard = 0;
@@ -952,6 +966,16 @@ function update(dt) {
   }
   const maxSpeed = player.speed * (inWater ? 0.55 : 1);
 
+  const lc = Math.floor((player.x + player.w / 2) / T);
+  const ladderRow = y => { const r = Math.floor(y / T); return tileCode(lc, r) === LADDER ? r : -1; };
+  const ladderAt = () => { for (const y of [player.y + player.h - 0.01, player.y + player.h / 2, player.y]) { const r = ladderRow(y); if (r >= 0) return r; } return -1; };
+  player.ladderWait = Math.max(0, (player.ladderWait || 0) - dt);
+  if (!player.climbing && !player.ladderWait && ((up() && ladderAt() >= 0) || (down() && (ladderAt() >= 0 && !player.onGround || ladderRow(player.y + player.h + 1) >= 0)))) {
+    player.climbing = true; player.vy = 0;
+  }
+  if (player.climbing && keys.Space) { player.climbing = false; player.ladderWait = 0.25; player.vy = -player.jump; }
+  if (player.climbing && ladderAt() < 0 && ladderRow(player.y + player.h + 1) < 0) player.climbing = false;
+
   const dir = (right() ? 1 : 0) - (left() ? 1 : 0);
   if (dir !== 0) {
     // speed builds up the longer you hold a direction; turning around is quick
@@ -962,10 +986,17 @@ function update(dt) {
     const slow = (player.onGround ? 1400 : 300) * dt;
     player.vx = Math.abs(player.vx) <= slow ? 0 : player.vx - Math.sign(player.vx) * slow;
   }
-  if (jump() && player.onGround) { player.vy = -player.jump; player.onGround = false; }
+  if (!up()) player.noJump = false;   // release up after climbing before it jumps again
+  const prevBottom = player.y + player.h;
+  if (player.climbing) {
+    const r = ladderAt() >= 0 ? ladderAt() : ladderRow(player.y + player.h + 1);
+    player.vy = ((down() ? 1 : 0) - (up() ? 1 : 0)) * ladderSpeed(r * level.cols + lc);
+    player.vx = Math.max(-90, Math.min(90, player.vx));
+  }
+  else if (jump() && player.onGround && !(player.noJump && !keys.Space)) { player.vy = -player.jump; player.onGround = false; }
   else if (jump() && inWater) player.vy = Math.max(player.vy - 2600 * dt, -240);   // swim up
-  player.vy += (inWater ? GRAVITY * 0.28 : GRAVITY) * dt;
-  if (inWater) {                                   // water drag: fast falls ease down to a slow sink
+  if (!player.climbing) player.vy += (inWater ? GRAVITY * 0.28 : GRAVITY) * dt;
+  if (inWater && !player.climbing) {                                   // water drag: fast falls ease down to a slow sink
     if (player.vy > 160) player.vy += (160 - player.vy) * Math.min(1, dt * 12);
     player.vy = Math.max(-240, player.vy);
   }
@@ -985,6 +1016,19 @@ function update(dt) {
     else player.y = p.y + p.h;
   }
   if (vertHits.length) player.vy = 0;
+  if (player.climbing) {
+    if (moveY > 0 && player.onGround) player.climbing = false;   // reached the floor
+    else if (moveY < 0 && ladderRow(player.y + player.h - 0.01) < 0) {   // climbed off the top
+      player.y = Math.ceil((player.y + player.h - 0.01) / T) * T - player.h;
+      player.climbing = false; player.vy = 0; player.onGround = true; player.noJump = true;
+    }
+    player.phase += Math.abs(player.vy) * dt * 0.08;
+  } else if (player.vy >= 0 && !down()) {                       // stand on top of a ladder
+    const col = Math.floor((player.x + player.w / 2) / T), r = Math.floor((player.y + player.h) / T);
+    if (tileCode(col, r) === LADDER && tileCode(col, r - 1) !== LADDER && prevBottom <= r * T + 0.5) {
+      player.y = r * T - player.h; player.vy = 0; player.onGround = true;
+    }
+  }
 
   player.x = Math.max(0, Math.min(level.cols * T - player.w, player.x));
   if (player.y > level.rows * T + 200) { die(); return; }
@@ -1039,7 +1083,27 @@ function shadeColor(hex, amount){ const n=parseInt(hex.slice(1),16); const r=Mat
 
 // Side-view 2D character made of 6 flat parts: head, torso, 2 arms, 2 legs.
 // pose: { speed, air, phase, t }
+// Climbing is seen from behind (he faces the ladder), with the same shapes and sizes as the side view.
+function drawBallerClimb(c, x, y, scale, pose) {
+  const k = Math.sin(pose.phase || 0);
+  ctx.save();
+  ctx.translate(x + c.w * scale / 2, y + c.h * scale);
+  ctx.scale(scale, scale);
+  const limb = (x1, y1, x2, y2, w, fill) => { ctx.strokeStyle = fill; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
+  limb(-2, -17, -3.5, -3 - 3 * k, 6, ballerStyle.leftLeg);
+  limb(2, -17, 3.5, -3 + 3 * k, 6, ballerStyle.rightLeg);
+  limb(-6, -29, -12.5, -39 + 4 * k, 4.5, ballerStyle.leftArm);
+  limb(6, -29, 12.5, -39 - 4 * k, 4.5, ballerStyle.rightArm);
+  ctx.fillStyle = ballerStyle.shirt; ctx.fillRect(-5, -32, 10, 16);
+  ctx.fillStyle = ballerStyle.head;                  // back of the head: no face
+  ctx.beginPath();
+  ctx.moveTo(-3.5, -44); ctx.arcTo(6, -44, 6, -32, 2.5); ctx.arcTo(6, -32, -6, -32, 2.5);
+  ctx.arcTo(-6, -32, -6, -44, 2.5); ctx.arcTo(-6, -44, 6, -44, 2.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
 function drawBaller(c, x, y, scale, face, pose = {}) {
+  if (pose.climb) return drawBallerClimb(c, x, y, scale, pose);
   const SHIRT = ballerStyle.shirt, HEAD = ballerStyle.head, LEFT_ARM = ballerStyle.leftArm, RIGHT_ARM = ballerStyle.rightArm, LEFT_LEG = ballerStyle.leftLeg, RIGHT_LEG = ballerStyle.rightLeg, INK = '#1b1b1b';
   const lerp = (a, b, t) => a + (b - a) * t;
   const speed = pose.speed || 0;
@@ -1195,10 +1259,11 @@ function drawGearButton(b) {
   ctx.fillStyle = '#cfd6e6'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
 }
 function drawPropertySlider(b){
- const S=selectedPropertySummary(),v=b.slider==='opacity'?(S.opacity==='Mixed'?0.5:parseInt(S.opacity,10)/100):(S.damage==='Mixed'?0.5:Number(S.damage)/9999);
+ const S=selectedPropertySummary(),v=b.slider==='speed'?(ladderSpeedLabel()==='—'||ladderSpeedLabel()==='Mixed'?0.5:(Number(ladderSpeedLabel())-LADDER_MIN)/(LADDER_MAX-LADDER_MIN)):b.slider==='opacity'?(S.opacity==='Mixed'?0.5:parseInt(S.opacity,10)/100):(S.damage==='Mixed'?0.5:Number(S.damage)/9999);
  const cy=b.y+b.h/2;ctx.fillStyle='#c8d4c3';ctx.fillRect(b.x,cy-3,b.w,6);ctx.fillStyle='#388b43';ctx.fillRect(b.x,cy-3,b.w*Math.max(0,Math.min(1,v)),6);ctx.strokeStyle='#244d2a';ctx.lineWidth=1.5;ctx.strokeRect(b.x,cy-3,b.w,6);ctx.beginPath();ctx.arc(b.x+b.w*Math.max(0,Math.min(1,v)),cy,7,0,Math.PI*2);ctx.fillStyle='#f4fff0';ctx.fill();ctx.stroke();
 }
 function drawPropertySwitch(b){ctx.fillStyle=b.active?'#328b45':'#9aa39a';ctx.fillRect(b.x,b.y,b.w,b.h);ctx.strokeStyle='#294a2d';ctx.lineWidth=1;ctx.strokeRect(b.x,b.y,b.w,b.h);ctx.beginPath();ctx.arc(b.active?b.x+b.w-12:b.x+12,b.y+b.h/2,9,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.stroke();text(b.active?'ON':'OFF',b.x-18,b.y+17,9,'#26382a',BODY_FONT,'right');}
+function ladderSpeedLabel(){const v=selectedLadderIndices().map(ladderSpeed);return !v.length?'—':v.every(x=>x===v[0])?String(v[0]):'Mixed';}
 function drawPropertiesPanel() {
  const P=PROPERTIES_PANEL,S=selectedPropertySummary();
  ctx.save();ctx.shadowColor='rgba(0,0,0,.28)';ctx.shadowBlur=9;ctx.shadowOffsetX=-3;ctx.fillStyle='#f4f8ed';ctx.fillRect(P.x,P.y,P.w,P.h);ctx.restore();
@@ -1213,6 +1278,9 @@ function drawPropertiesPanel() {
  text('ENEMY DAMAGE',P.x+14,P.y+224,10,'#245b2e',BODY_FONT,'left');text(S.damage,P.x+P.w-14,P.y+224,10,'#1b2233',BODY_FONT,'right');
  text('0',P.x+22,P.y+276,8,'#586070',BODY_FONT,'left');text('9999',P.x+P.w-22,P.y+276,8,'#586070',BODY_FONT,'right');
  text('Damage dealt by selected enemies',P.x+P.w/2,P.y+294,8,'#586070',BODY_FONT);
+ text('LADDER SPEED',P.x+14,P.y+319,10,'#245b2e',BODY_FONT,'left');text(ladderSpeedLabel(),P.x+P.w-14,P.y+319,10,'#1b2233',BODY_FONT,'right');
+ text('Slow',P.x+22,P.y+360,8,'#586070',BODY_FONT,'left');text('Fast',P.x+P.w-22,P.y+360,8,'#586070',BODY_FONT,'right');
+ text('Applies to the whole stack',P.x+P.w/2,P.y+374,8,'#586070',BODY_FONT);
 }
 function drawSettingsPanel() {
   const P = SETTINGS_PANEL;
@@ -1310,6 +1378,11 @@ function drawArrow(a) {
 }
 
 function drawTileArt(code, x, y, h, o = {}) {
+  if (code === LADDER) {
+    ctx.fillStyle = '#6b4b2a'; ctx.fillRect(x + 5, y, 4, T); ctx.fillRect(x + T - 9, y, 4, T);
+    ctx.fillStyle = '#a8743f'; for (let k = 3; k < T; k += 10) ctx.fillRect(x + 7, y + k, T - 14, 4);
+    return;
+  }
   if (code === GRASS || code === DIRT) {
     ctx.fillStyle = '#8a5a34';
     ctx.fillRect(x, y, T, T);
@@ -1583,7 +1656,7 @@ function drawScene() {
     if (e.kind === 'archer') drawArcher(Math.round(e.x - rx), Math.round(e.y - ry), e.dir, e.t, e.aim, e.dead, e.tilt, Math.abs(e.walk) > 1);
     else drawBrwler(Math.round(e.x - rx), Math.round(e.y - ry), e.dir, e.t, e.dead);
   }
-  const pose = { speed: Math.abs(player.vx), air: !player.onGround, phase: player.phase, t: player.t };
+  const pose = { speed: Math.abs(player.vx), air: !player.onGround && !player.climbing, climb: player.climbing, phase: player.phase, t: player.t };
   if (!(player.invuln > 0 && Math.floor(player.invuln * 10) % 2 === 0)) {
     drawChar(player, Math.round(player.x - rx), Math.round(player.y - ry), 1, player.face, pose);
   }
